@@ -6,10 +6,26 @@ the video. It is laid out with CSS and drawn by AntiWebUI (wgpu, no browser); th
 V8. A frame is a function of its number.
 
 Paths below are from the root of the repository. From outside it, the same files are at
-`https://raw.githubusercontent.com/frame-script/FrameScript/main/<path>`, and in an installed
-FrameScript at `<home>/versions/<tag>/<path>` (`create-framescript doctor` says where the home is).
+`https://raw.githubusercontent.com/frame-script/FrameScript/main/<path>`, in an installed
+FrameScript at `<home>/versions/<tag>/<path>` (`create-framescript doctor` says where the home is),
+and in a project made with Nix at `.framescript/<path>` (once its shell has been entered).
 
 ## Making a video for someone
+
+With Nix (NixOS, or a Linux where `nix` is), steps 1 and 2 are different, and nothing needs
+`sudo` but LightNix's install:
+
+- **Install** with `sudo lnix install github:frame-script/FrameScript` on NixOS with LightNix
+  (`/etc/nixos/lightnix.toml` says it is), or `nix profile install github:frame-script/FrameScript`
+  elsewhere; without either, `nix run github:frame-script/FrameScript#create-framescript -- <dir>`.
+- **Make the project** with `create-framescript <dir> --yes`: it gets a `flake.nix`, and
+  `framescript` is in its shell, `nix develop` (or `lnix develop`): run commands as
+  `nix develop -c framescript render . ...`, from the project's directory. The first time builds
+  FrameScript (10–30 minutes) unless it is in the Nix store. The shell links FrameScript's source,
+  documentation and types into the project as `.framescript/`. See
+  [docs/installing.md](docs/installing.md#with-nix-nixos-lightnix-and-linux).
+
+Otherwise:
 
 1. **Install.** `cargo install --git https://github.com/frame-script/FrameScript create-framescript`
    (Rust has to be there: https://rustup.rs). Then `create-framescript doctor --json` says what is
@@ -156,6 +172,9 @@ Both have `docs/design/` (in Japanese), which says how each part works and why: 
 | `crates/framescript-engine` | V8 + AntiWebUI: ops, compositions, the preview worker, export |
 | `crates/framescript-studio` | the `framescript` binary |
 | `installer` | `create-framescript`, a workspace of its own |
+| `flake.nix`, `nix/`, `lightnix.recipes.toml` | FrameScript with Nix: the packages, the NixOS module, a project's shell, LightNix's recipe |
+
+On NixOS, `nix develop` first (the libraries, FFmpeg 9 and V8 for the build: `flake.nix`).
 
 ```sh
 cargo test --workspace

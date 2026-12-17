@@ -1,0 +1,13 @@
+# How LightNix sets FrameScript up: `sudo lnix install github:frame-script/FrameScript`.
+# The format is that of LightNix's recipes (nix/lib/recipes.nix in LightNix), per scope; a recipe
+# without `match` is for the flake itself, and `modules` are the modules of this flake to import.
+#
+# On NixOS it is the module of nix/nixos-module.nix: `framescript`, `create-framescript` and
+# FFmpeg 9, and the GPU's drivers. In a home-manager configuration or a project, the flake's
+# package is installed as it is (framescript and create-framescript).
+
+[nixos.framescript]
+description = "FrameScript, create-framescript and FFmpeg 9 (programs.framescript)"
+modules = ["default"]
+install = false
+set.programs.framescript.enable = true

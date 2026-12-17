@@ -84,7 +84,12 @@ pub struct AntiWebUi {
 
 /// What the version's `Cargo.lock` says of AntiWebUI.
 pub fn antiwebui(home: &Path, version: &str) -> Option<AntiWebUi> {
-    let lock = std::fs::read_to_string(source(home, version).join("Cargo.lock")).ok()?;
+    antiwebui_in(&source(home, version))
+}
+
+/// What the `Cargo.lock` of FrameScript's source in `source` says of AntiWebUI.
+pub fn antiwebui_in(source: &Path) -> Option<AntiWebUi> {
+    let lock = std::fs::read_to_string(source.join("Cargo.lock")).ok()?;
     let (repository, revision) = antiwebui_in_lock(&lock)?;
     Some(AntiWebUi {
         url: format!("{repository}/tree/{revision}"),

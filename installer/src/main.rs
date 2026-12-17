@@ -10,6 +10,7 @@ mod checks;
 mod download;
 mod ffmpeg;
 mod install;
+mod nix;
 mod project;
 mod system;
 mod ui;
@@ -50,7 +51,15 @@ options:
   --no-path          leaves the PATH and the shell's files as they are
   --keep-build       keeps what the build leaves (some GB), for a faster build next time
   --reinstall        builds the release again even if it is installed
+  --nix              FrameScript from Nix: projects get a flake.nix whose shell
+                     (`nix develop`, `lnix develop`) has it, and nothing is built
+                     here (the default on NixOS and from Nix's package)
   -h, --help         this
+
+With Nix (NixOS, or --nix), FrameScript is put on the system with
+  sudo lnix install github:frame-script/FrameScript   (NixOS with LightNix)
+  nix profile install github:frame-script/FrameScript (elsewhere)
+and a project needs none of it: `nix develop` in it has FrameScript.
 
 Without a terminal, nothing is asked: what would have been is said, and the exit code is 2.
 For programs: `doctor --json` says what is missing and how it is put in, and `--yes` does it.
@@ -77,6 +86,7 @@ struct Options {
     keep_build: bool,
     reinstall: bool,
     json: bool,
+    nix: bool,
     size: project::Size,
 }
 
@@ -89,6 +99,7 @@ fn parse(args: &[String]) -> Result<(Command, Options), String> {
         keep_build: false,
         reinstall: false,
         json: false,
+        nix: false,
         size: project::Size {
             width: 1920,
             height: 1080,
@@ -113,6 +124,7 @@ fn parse(args: &[String]) -> Result<(Command, Options), String> {
             "--keep-build" => options.keep_build = true,
             "--reinstall" => options.reinstall = true,
             "--json" => options.json = true,
+            "--nix" => options.nix = true,
             "--width" => options.size.width = number(&value("--width")?)?,
             "--height" => options.size.height = number(&value("--height")?)?,
             "--fps" => {
@@ -171,6 +183,9 @@ fn main() -> ExitCode {
 }
 
 fn run(command: Command, options: &Options) -> Result<ExitCode, String> {
+    if nix::wanted(options.nix) {
+        return run_nix(command, options, &nix::Nix::from_env());
+    }
     let ui = Ui::new(options.answers);
     let home = &options.home;
     match command {
@@ -262,7 +277,13 @@ fn run(command: Command, options: &Options) -> Result<ExitCode, String> {
                     dir.display()
                 ));
             }
-            let synced = project::sync(&dir, home, &version)?;
+            let synced = project::sync(
+                &dir,
+                project::Place::Home {
+                    home,
+                    version: &version,
+                },
+            )?;
             match synced.tsconfig {
                 Some(0) => ui::warn(
                     "tsconfig.json has no path of FrameScript's library: it is left as it is",
@@ -291,37 +312,136 @@ fn run(command: Command, options: &Options) -> Result<ExitCode, String> {
             ))
         }
         Command::New(name) => {
-            let name = match name.or_else(|| ui.text("The project's name (a directory to make):")) {
-                Some(name) => name,
-                None => {
-                    eprintln!(
-                        "error: which project? `create-framescript <project>`\n\n{}",
-                        usage()
-                    );
-                    return Ok(ExitCode::FAILURE);
-                }
+            let Some(dir) = new_dir(name, &ui)? else {
+                return Ok(ExitCode::FAILURE);
             };
-            let dir = PathBuf::from(&name);
-            // Before anything is built for it.
-            if std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_some()) {
-                let hint = if dir.join("framescript.json").exists() {
-                    format!(
-                        " (a project: `create-framescript sync {}` points it at the FrameScript here)",
-                        dir.display()
-                    )
-                } else {
-                    String::new()
-                };
-                return Err(format!(
-                    "{} is there already, with something in it{hint}",
-                    dir.display()
-                ));
-            }
             let Some((version, report)) = prepare(options, &ui, false)? else {
                 return Ok(ExitCode::from(MISSING));
             };
-            project::create(&dir, &options.size, home, &version)?;
+            project::create(
+                &dir,
+                &options.size,
+                project::Place::Home {
+                    home,
+                    version: &version,
+                },
+            )?;
             made(&dir, home, &version, &report);
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+/// The directory of a new project, which must be empty if it is there: the one named, or asked
+/// for. `None` when there is none (said).
+fn new_dir(name: Option<String>, ui: &Ui) -> Result<Option<PathBuf>, String> {
+    let Some(name) = name.or_else(|| ui.text("The project's name (a directory to make):")) else {
+        eprintln!(
+            "error: which project? `create-framescript <project>`\n\n{}",
+            usage()
+        );
+        return Ok(None);
+    };
+    let dir = PathBuf::from(&name);
+    // Before anything is built for it.
+    if std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_some()) {
+        let hint = if dir.join("framescript.json").exists() {
+            format!(
+                " (a project: `create-framescript sync {}` points it at the FrameScript here)",
+                dir.display()
+            )
+        } else {
+            String::new()
+        };
+        return Err(format!(
+            "{} is there already, with something in it{hint}",
+            dir.display()
+        ));
+    }
+    Ok(Some(dir))
+}
+
+/// The commands with Nix (see `nix`): nothing is built or put in here.
+fn run_nix(command: Command, options: &Options, nix: &nix::Nix) -> Result<ExitCode, String> {
+    let ui = Ui::new(options.answers);
+    let has_nix = || system::find_program("nix").is_some();
+    match command {
+        Command::Help => {
+            print!("{}", usage());
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Doctor => Ok(exit(nix::doctor(nix, options.json))),
+        Command::Ffmpeg => {
+            println!(
+                "With Nix, FFmpeg 9 comes with FrameScript (in the shell of a project, and with \
+                 its package): there is nothing to download."
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Install => {
+            if let Some(found) = system::find_program("framescript")
+                .filter(|p| std::fs::canonicalize(p).is_ok_and(|r| r.starts_with("/nix/store")))
+            {
+                println!(
+                    "FrameScript is installed with Nix ({}). It is updated as it was installed \
+                     (`sudo lnix input update framescript`, `nix profile upgrade`...).",
+                    found.display()
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            println!(
+                "With Nix, FrameScript isn't built by create-framescript. To have it on the system:\n{}",
+                nix::ways()
+            );
+            Ok(ExitCode::from(MISSING))
+        }
+        Command::Sync(dir) => {
+            let synced = project::sync(&dir, project::Place::Nix(nix))?;
+            nix::set_up(&dir, nix)?;
+            match synced.tsconfig {
+                Some(0) => ui::warn(
+                    "tsconfig.json has no path of FrameScript's library: it is left as it is",
+                ),
+                _ => println!(
+                    "tsconfig.json points at {} (FrameScript's source, which the shell links).",
+                    nix::LINK
+                ),
+            }
+            if synced.agents {
+                println!("AGENTS.md says how FrameScript is had with Nix.");
+            }
+            println!(
+                "`nix develop` in {} enters its shell, with FrameScript in it.",
+                dir.display()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::New(name) => {
+            if !has_nix() {
+                println!("There is no nix on the PATH: https://nixos.org/download");
+                return Ok(ExitCode::from(MISSING));
+            }
+            let Some(dir) = new_dir(name, &ui)? else {
+                return Ok(ExitCode::FAILURE);
+            };
+            project::create(&dir, &options.size, project::Place::Nix(nix))?;
+            nix::set_up(&dir, nix)?;
+            let shown = dir.display();
+            println!("\nMade {shown}, with FrameScript from {}.", nix.flake);
+            println!(
+                "  cd {shown} && nix develop                   enters its shell (`lnix develop` too)"
+            );
+            println!("  framescript .                               in it, opens the studio");
+            println!("  framescript render . --frame 0 --out f.png  draws a frame");
+            println!("  framescript export .                        writes the video");
+            println!(
+                "  nix develop -c framescript render . --frame 0 --out f.png   the same without entering it"
+            );
+            println!(
+                "The first time, the shell builds FrameScript if the Nix store doesn't have it yet \
+                 (10–30 minutes)."
+            );
+            println!("AGENTS.md in it tells an AI agent how to work on it.");
             Ok(ExitCode::SUCCESS)
         }
     }

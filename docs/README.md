@@ -9,7 +9,7 @@ the rest builds on them.
 
 | | |
 |---|---|
-| [installing.md](installing.md) | `create-framescript`: what FrameScript needs, installing it, FFmpeg |
+| [installing.md](installing.md) | `create-framescript`: what FrameScript needs, installing it, FFmpeg; with Nix (NixOS, LightNix) |
 | [project.md](project.md) | a project's files, `framescript.json`, the commands, the studio |
 | [reactivity.md](reactivity.md) | components run once; what changes is a function |
 | [timeline.md](timeline.md) | `<Timeline>`, `<Clip>`, `<Sequence>`, frames, `useAnimation`, easings |
@@ -33,6 +33,7 @@ its types are the most exact reference there is. `examples/` has a project for e
 | `crates/framescript-engine` | V8 + AntiWebUI: the ops, the command buffer, compositions, the preview worker |
 | `crates/framescript-studio` | the `framescript` binary: the studio, `render` and `export` |
 | `installer` | `create-framescript` |
+| `flake.nix`, `nix/` | FrameScript with Nix: its packages, the NixOS module, the shell of projects |
 | `examples/hello` | an example project (`tsc -p examples/hello` checks its types) |
 | `examples/media` | pictures, videos and sound (run `./make-assets.sh` first) |
 | `examples/lipsync` | two faces whose mouths follow their lines (run `./make-assets.sh` first) |

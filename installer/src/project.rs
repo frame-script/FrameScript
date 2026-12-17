@@ -3,8 +3,13 @@
 //! Where FrameScript is differs from one computer to another, and the project says it in two places:
 //! `tsconfig.json` (where the library's types are) and a part of `AGENTS.md` between [`START`] and
 //! [`END`]. [`sync`] writes those again for the computer it runs on, and leaves the rest alone.
+//!
+//! With Nix ([`Place::Nix`]) FrameScript comes from the project's own flake, and its shell links
+//! FrameScript's source into the project as `.framescript`: the paths are the project's own, the
+//! same on every computer.
 
 use crate::install;
+use crate::nix;
 use std::path::Path;
 
 /// Where the part of `AGENTS.md` that is this computer's starts and ends.
@@ -13,14 +18,41 @@ const END: &str = "<!-- /create-framescript -->";
 /// What a path of FrameScript's library ends with, in `tsconfig.json`.
 const LIBRARY: &str = "/packages/framescript";
 
+/// Where the FrameScript a project uses is.
+#[derive(Clone, Copy)]
+pub enum Place<'a> {
+    /// Installed by create-framescript: `<home>/versions/<version>`.
+    Home { home: &'a Path, version: &'a str },
+    /// The project's flake, whose shell links FrameScript's source as `.framescript`.
+    Nix(&'a nix::Nix),
+}
+
+impl Place<'_> {
+    /// FrameScript's library, as `tsconfig.json` has it: with `/`.
+    fn library(&self) -> String {
+        match self {
+            Place::Home { home, version } => forward(&install::library(home, version)),
+            Place::Nix(_) => format!("./{}{LIBRARY}", nix::LINK),
+        }
+    }
+
+    /// The part of `AGENTS.md` that says where FrameScript is.
+    fn here(&self) -> String {
+        match self {
+            Place::Home { home, version } => here(home, version),
+            Place::Nix(nix) => nix_here(nix),
+        }
+    }
+}
+
 pub struct Size {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
 }
 
-/// Makes the project in `dir`, which must not be there or be empty, for `version` in `home`.
-pub fn create(dir: &Path, size: &Size, home: &Path, version: &str) -> Result<(), String> {
+/// Makes the project in `dir`, which must not be there or be empty, for FrameScript in `place`.
+pub fn create(dir: &Path, size: &Size, place: Place) -> Result<(), String> {
     if std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some()) {
         return Err(format!(
             "{} is there already, with something in it",
@@ -33,7 +65,7 @@ pub fn create(dir: &Path, size: &Size, home: &Path, version: &str) -> Result<(),
         .file_name()
         .and_then(|n| n.to_str())
         .map_or_else(|| "untitled".to_owned(), str::to_owned);
-    let files = files(&name, size, home, version);
+    let files = files(&name, size, place);
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for (file, text) in files {
         let path = dir.join(file);
@@ -47,7 +79,7 @@ fn forward(path: &Path) -> String {
     path.display().to_string().replace('\\', "/")
 }
 
-fn files(name: &str, size: &Size, home: &Path, version: &str) -> Vec<(&'static str, String)> {
+fn files(name: &str, size: &Size, place: Place) -> Vec<(&'static str, String)> {
     let quoted = |s: &str| serde_json::to_string(s).expect("strings serialize");
     let settings = serde_json::json!({
         "name": name,
@@ -62,16 +94,18 @@ fn files(name: &str, size: &Size, home: &Path, version: &str) -> Vec<(&'static s
     let agents = AGENTS
         .replace("{NAME}", name)
         .replace("{FPS}", &format!("{}", size.fps.round()))
-        .replace("{HERE}", &here(home, version));
+        .replace("{HERE}", &place.here());
+    let mut ignored = String::from(
+        "# What `framescript export` writes by default, and frames rendered to check.\nout/\ncheck/\n",
+    );
+    if let Place::Nix(_) = place {
+        ignored += nix::IGNORED;
+    }
     vec![
         ("framescript.json", pretty(&settings)),
         ("main.tsx", main),
-        ("tsconfig.json", tsconfig(home, version)),
-        (
-            ".gitignore",
-            "# What `framescript export` writes by default, and frames rendered to check.\nout/\ncheck/\n"
-                .into(),
-        ),
+        ("tsconfig.json", tsconfig(&place.library())),
+        (".gitignore", ignored),
         ("AGENTS.md", agents),
         // Claude Code reads CLAUDE.md, which takes in AGENTS.md.
         ("CLAUDE.md", "@AGENTS.md\n".into()),
@@ -79,14 +113,13 @@ fn files(name: &str, size: &Size, home: &Path, version: &str) -> Vec<(&'static s
 }
 
 /// The library's path, as it is written in `tsconfig.json`: with `/`, and escaped for JSON.
-fn library_in_json(home: &Path, version: &str) -> String {
-    let path = forward(&install::library(home, version));
-    let quoted = serde_json::to_string(&path).expect("strings serialize");
+fn library_in_json(library: &str) -> String {
+    let quoted = serde_json::to_string(library).expect("strings serialize");
     quoted[1..quoted.len() - 1].to_owned()
 }
 
-fn tsconfig(home: &Path, version: &str) -> String {
-    let library_ts = forward(&install::library(home, version));
+/// `tsconfig.json`, with `library_ts` the library's path (`…/packages/framescript`).
+fn tsconfig(library_ts: &str) -> String {
     let tsconfig = serde_json::json!({
         "compilerOptions": {
             "target": "ES2022",
@@ -156,6 +189,15 @@ fn here(home: &Path, version: &str) -> String {
         )
 }
 
+/// The part of `AGENTS.md` that says where FrameScript is, with Nix: the same on every computer.
+fn nix_here(nix: &nix::Nix) -> String {
+    NIX_HERE
+        .replace("{START}", START)
+        .replace("{END}", END)
+        .replace("{FLAKE}", &nix.flake)
+        .replace("{LINK}", nix::LINK)
+}
+
 /// The version of FrameScript a project's `tsconfig.json` points at: `<tag>` of
 /// `…/versions/<tag>/packages/framescript`.
 pub fn version_of(dir: &Path) -> Option<String> {
@@ -174,10 +216,10 @@ pub struct Synced {
     pub agents: bool,
 }
 
-/// Points the project in `dir` at FrameScript `version` in `home`: the library's paths in
-/// `tsconfig.json`, and the part of `AGENTS.md` between [`START`] and [`END`]. The rest of them,
-/// comments included, stays as it is; a missing `tsconfig.json` is written.
-pub fn sync(dir: &Path, home: &Path, version: &str) -> Result<Synced, String> {
+/// Points the project in `dir` at FrameScript in `place`: the library's paths in `tsconfig.json`,
+/// and the part of `AGENTS.md` between [`START`] and [`END`]. The rest of them, comments included,
+/// stays as it is; a missing `tsconfig.json` is written.
+pub fn sync(dir: &Path, place: Place) -> Result<Synced, String> {
     if !dir.join("framescript.json").exists() {
         return Err(format!(
             "{} isn't a project: it has no framescript.json",
@@ -190,17 +232,17 @@ pub fn sync(dir: &Path, home: &Path, version: &str) -> Result<Synced, String> {
     };
     let tsconfig = match std::fs::read_to_string(dir.join("tsconfig.json")) {
         Ok(text) => {
-            let (text, count) = repoint(&text, &library_in_json(home, version));
+            let (text, count) = repoint(&text, &library_in_json(&place.library()));
             write("tsconfig.json", &text)?;
             Some(count)
         }
         Err(_) => {
-            write("tsconfig.json", &self::tsconfig(home, version))?;
+            write("tsconfig.json", &self::tsconfig(&place.library()))?;
             None
         }
     };
     let agents = match std::fs::read_to_string(dir.join("AGENTS.md")) {
-        Ok(text) => match replace_part(&text, &here(home, version)) {
+        Ok(text) => match replace_part(&text, &place.here()) {
             Some(text) => {
                 write("AGENTS.md", &text)?;
                 true
@@ -394,6 +436,38 @@ it points this part and `tsconfig.json` at the FrameScript of the computer it ru
 `source`, `antiwebui`).
 {END}"#;
 
+/// [`HERE`] for a project whose FrameScript comes from its flake.
+const NIX_HERE: &str = r#"{START}
+## FrameScript here: Nix
+
+FrameScript is in the project's shell, not on the PATH. `flake.nix` takes it, at the revision
+`flake.lock` pins, from `{FLAKE}`.
+
+- `nix develop` enters the shell (`lnix develop` too, where LightNix set the project up), and
+  `nix develop -c <command>` runs one command in it:
+  `nix develop -c framescript render . --frame 0 --out check/f-0.png`. The first time, it builds
+  FrameScript when the Nix store doesn't have it yet (10–30 minutes).
+- In it are `framescript`, `ffmpeg` and `ffprobe` (FFmpeg 9), and `create-framescript`; and the
+  packages of `lightnix.toml`, which `lnix install <package>` adds to, where there is one.
+- Entering it links `{LINK}` (not kept in git) to FrameScript's source at that revision, as it is
+  in a release:
+  - The reference is `{LINK}/docs/README.md`, the index of the documentation (read `project.md`,
+    `reactivity.md` and `timeline.md` there first).
+  - The library, with its types, is in `{LINK}/packages/framescript` (`tsconfig.json` points
+    there); its `index.ts` lists what there is.
+  - FrameScript's own source, its Rust included, is `{LINK}/` itself (its `AGENTS.md` maps it):
+    `crates/` (the engine and the studio), `packages/framescript` (the library) and `docs/design/`
+    (how it works and why, in Japanese).
+- AntiWebUI, which lays the frames out and draws them, is at the commit that
+  `{LINK}/Cargo.lock` names (`source = "git+https://github.com/bea4dev/AntiWebUI?branch=main#<commit>"`):
+  https://github.com/bea4dev/AntiWebUI/tree/<commit>. Its `docs/design/` says how it works (in
+  Japanese).
+- `nix flake update framescript` (or `lnix update`) moves FrameScript on to its latest revision.
+
+When the documentation doesn't say why something is drawn as it is, the source does. If
+`{LINK}` isn't there, `nix develop -c true` makes it.
+{END}"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,7 +480,14 @@ mod tests {
             height: 720,
             fps: 30.0,
         };
-        let files = files("my \"video\"", &size, home, "2.0.1");
+        let files = files(
+            "my \"video\"",
+            &size,
+            Place::Home {
+                home,
+                version: "2.0.1",
+            },
+        );
         let get = |name: &str| &files.iter().find(|(n, _)| *n == name).unwrap().1;
 
         let settings: serde_json::Value = serde_json::from_str(get("framescript.json")).unwrap();
@@ -479,14 +560,30 @@ mod tests {
             height: 1080,
             fps: 60.0,
         };
-        create(&dir, &size, &root.join("there"), "2.0.1").unwrap();
+        let there = root.join("there");
+        create(
+            &dir,
+            &size,
+            Place::Home {
+                home: &there,
+                version: "2.0.1",
+            },
+        )
+        .unwrap();
         // What the person wrote in AGENTS.md stays.
         let agents =
             std::fs::read_to_string(dir.join("AGENTS.md")).unwrap() + "\n## Mine\n\nKeep this.\n";
         std::fs::write(dir.join("AGENTS.md"), agents).unwrap();
 
         let here = root.join("here");
-        let synced = sync(&dir, &here, "2.0.2").unwrap();
+        let synced = sync(
+            &dir,
+            Place::Home {
+                home: &here,
+                version: "2.0.2",
+            },
+        )
+        .unwrap();
         assert_eq!(synced.tsconfig, Some(2));
         assert!(synced.agents);
         let tsconfig = std::fs::read_to_string(dir.join("tsconfig.json")).unwrap();
@@ -506,9 +603,89 @@ mod tests {
         assert_eq!(version_of(&dir).as_deref(), Some("2.0.2"));
         // Without tsconfig.json, it is written.
         std::fs::remove_file(dir.join("tsconfig.json")).unwrap();
-        assert_eq!(sync(&dir, &here, "2.0.2").unwrap().tsconfig, None);
+        assert_eq!(
+            sync(
+                &dir,
+                Place::Home {
+                    home: &here,
+                    version: "2.0.2"
+                }
+            )
+            .unwrap()
+            .tsconfig,
+            None
+        );
         assert!(dir.join("tsconfig.json").exists());
-        assert!(sync(&root, &here, "2.0.2").is_err(), "not a project");
+        assert!(
+            sync(
+                &root,
+                Place::Home {
+                    home: &here,
+                    version: "2.0.2"
+                }
+            )
+            .is_err(),
+            "not a project"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn with_nix_the_project_points_at_its_own_link() {
+        let nix = nix::Nix {
+            flake: "github:frame-script/FrameScript".into(),
+            rev: None,
+            source: None,
+        };
+        let size = Size {
+            width: 1920,
+            height: 1080,
+            fps: 60.0,
+        };
+        let files = files("video", &size, Place::Nix(&nix));
+        let get = |name: &str| &files.iter().find(|(n, _)| *n == name).unwrap().1;
+        let tsconfig: serde_json::Value = serde_json::from_str(get("tsconfig.json")).unwrap();
+        assert_eq!(
+            tsconfig["compilerOptions"]["paths"]["framescript"][0],
+            "./.framescript/packages/framescript/index.ts"
+        );
+        assert!(get(".gitignore").lines().any(|l| l == ".framescript"));
+        let agents = get("AGENTS.md");
+        assert!(agents.contains("nix develop -c framescript render"));
+        assert!(agents.contains(".framescript/docs/README.md"));
+        assert!(!agents.contains("{LINK}") && !agents.contains("{FLAKE}"));
+        assert_eq!(agents.matches(START).count(), 1);
+
+        // A project made without Nix is pointed at the link, and back.
+        let root =
+            std::env::temp_dir().join(format!("create-framescript-nix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("video");
+        let home = root.join("home");
+        create(
+            &dir,
+            &size,
+            Place::Home {
+                home: &home,
+                version: "2.0.1",
+            },
+        )
+        .unwrap();
+        let synced = sync(&dir, Place::Nix(&nix)).unwrap();
+        assert_eq!(synced.tsconfig, Some(2));
+        assert!(synced.agents);
+        let tsconfig = std::fs::read_to_string(dir.join("tsconfig.json")).unwrap();
+        assert!(!tsconfig.contains(&forward(&home)), "{tsconfig}");
+        assert!(tsconfig.contains(r#""./.framescript/packages/framescript/**/*.ts""#));
+        sync(
+            &dir,
+            Place::Home {
+                home: &home,
+                version: "2.0.1",
+            },
+        )
+        .unwrap();
+        assert_eq!(version_of(&dir).as_deref(), Some("2.0.1"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -524,7 +701,17 @@ mod tests {
             height: 1080,
             fps: 60.0,
         };
-        assert!(create(&dir, &size, Path::new("/nowhere"), "2.0.1").is_err());
+        assert!(
+            create(
+                &dir,
+                &size,
+                Place::Home {
+                    home: Path::new("/nowhere"),
+                    version: "2.0.1"
+                }
+            )
+            .is_err()
+        );
         assert_eq!(
             std::fs::read_to_string(dir.join("main.tsx")).unwrap(),
             "mine"

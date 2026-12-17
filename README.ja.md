@@ -54,6 +54,18 @@ framescript my-video            # スタジオで開く
 [インストール](docs/installing.md)（英語）を見てください。別のコンピュータから持ってきた（clone した）プロジェクトは、
 `create-framescript sync <dir>` でこのコンピュータの FrameScript を指すように直せます。
 
+### Nix で（NixOS、LightNix、Nix のある Linux）
+
+```sh
+sudo lnix install github:frame-script/FrameScript     # LightNix の NixOS（または nix profile install ...）
+create-framescript my-video                           # flake.nix のあるプロジェクトを作る
+cd my-video && nix develop                            # FrameScript の入ったシェル（lnix develop でも）
+framescript .
+```
+
+FrameScript は FFmpeg 9 など必要なものごと Nix がビルドします。詳しくは
+[Nix でのインストール](docs/installing.md#with-nix-nixos-lightnix-and-linux)（英語）を見てください。
+
 ## 概要
 
 プロジェクトは、`framescript.json` とエントリのモジュールがあるディレクトリです。エントリの

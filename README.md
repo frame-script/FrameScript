@@ -56,6 +56,18 @@ framescript my-video            # opens it in the studio
 [installing](docs/installing.md). A project cloned from another computer is pointed at the
 FrameScript on this one with `create-framescript sync <dir>`.
 
+### With Nix (NixOS, LightNix, or any Linux with Nix)
+
+```sh
+sudo lnix install github:frame-script/FrameScript     # NixOS with LightNix (or: nix profile install ...)
+create-framescript my-video                           # a project with a flake.nix
+cd my-video && nix develop                            # its shell, with FrameScript in it (or lnix develop)
+framescript .
+```
+
+Nix builds FrameScript with FFmpeg 9 and all it needs; see
+[installing with Nix](docs/installing.md#with-nix-nixos-lightnix-and-linux).
+
 ## Overview
 
 A project is a directory with `framescript.json` and an entry module, whose default export is the
